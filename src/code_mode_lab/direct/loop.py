@@ -3,10 +3,11 @@
 from collections.abc import Callable
 import json
 
-from ..lab.tools import LabSession
+from ..lab.tools import LabSession, ToolError
 from ..llm import DEBUG_MODEL, base_request, create_message
 from ..telemetry.trajectory import Trajectory
 from .prompt import SYSTEM, TASK
+from pydantic import ValidationError
 
 StopReason = str  # "reported" | "no_report" | "max_turns" | "truncated" | "refusal"
 #                   | "harness_error" | "api_error"
@@ -69,31 +70,55 @@ def run(
     #     input), then call tool.fn(validated). Results are dicts: json.dumps them.    
 
     stop_reason = None
+    reasons = {"max_tokens": "truncated", "end_turn": "no_report", "refusal": "refusal"}
     for turn in range(max_turns):
         turn_count = turn + 1 
         response = call_model({**request, "messages": messages})
         messages.append({"role": "assistant", "content": response["content"]})
+
+        
+        if response["stop_reason"] != "tool_use":
+            stop_reason = reasons.get(response["stop_reason"], response["stop_reason"])
+            break
+
         results = []
         for block in response["content"]:
             if block["type"] == "tool_use":
                 name = block["name"]
-                tool = session.tools[name]
-                args = tool.input_model.model_validate(block["input"])
-                output = tool.fn(args) # a dict
-                results.append({
-                    "type": "tool_result",
-                    "tool_use_id": block["id"],
-                    "content": json.dumps(output),                        
-                    "is_error": False,
-                })
+                tool = session.tools.get(name)
+                try:
+                    if tool is None:
+                        raise ToolError(f"Unknown tool {name!r}. Available: {list(session.tools)}")
+                    else:
+                        args = tool.input_model.model_validate(block["input"])
+                        output = tool.fn(args) # a dict
+                        results.append({
+                                        "type": "tool_result",
+                                        "tool_use_id": block["id"],
+                                        "content": json.dumps(output),                        
+                                        "is_error": False,
+                                    })
+                except (ToolError, ValidationError) as e:
+                    results.append({
+                        "type": "tool_result",
+                        "tool_use_id": block["id"],
+                        "content": str(e),
+                        "is_error": True,
+                    })
+                    continue
+                except Exception as e:
+                    stop_reason = "harness_error"
+                    traj.log("error", error=str(e), kind=type(e).__name__)
+                    break
+                
                 if name == "report_result":
                     stop_reason = "reported"
-        if response["stop_reason"] != "tool_use":
-            stop_reason = "no_report"
-            break   
-        if stop_reason == "reported":
+        
+        if stop_reason is not None: 
             break
         messages.append({"role": "user", "content": results})
+    else:
+        stop_reason = "max_turns"
 
     outcome = {**session.outcome(), "stop_reason": stop_reason, "turns": turn_count}
     traj.log("run_end", **outcome)
