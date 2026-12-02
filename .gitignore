@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.env
+.DS_Store
+# Trajectories can get large; keep the folder, not its contents.
+runs/*
+!runs/.gitkeep
+# Local only: personal project instructions and Claude Code settings
+CLAUDE.md
+.claude/
