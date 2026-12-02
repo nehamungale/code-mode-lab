@@ -1,13 +1,16 @@
 """Direct tool calling: the model calls lab tools one API turn at a time."""
 
-from collections.abc import Callable
 import json
+import time
+from collections.abc import Callable
+
+from pydantic import ValidationError
 
 from ..lab.tools import LabSession, ToolError
 from ..llm import DEBUG_MODEL, base_request, create_message
+from ..telemetry.pricing import cost_usd
 from ..telemetry.trajectory import Trajectory
 from .prompt import SYSTEM, TASK
-from pydantic import ValidationError
 
 StopReason = str  # "reported" | "no_report" | "max_turns" | "truncated" | "refusal"
 #                   | "harness_error" | "api_error"
@@ -54,29 +57,31 @@ def run(
 
     Run `uv run pytest tests/test_direct_loop.py` to check yourself against the spec.
     """
-    request = base_request(  # noqa: F841 (yours to use)
-        model, SYSTEM.format(budget=session.budget), session.api_tools()
-    )
-    messages: list[dict] = [  # noqa: F841
-        {"role": "user", "content": TASK.format(budget=session.budget)}
-    ]
-
-    # TODO(human): the loop. Hints, not answers:
-    #  1. Append the response's `content` list to messages exactly as received. Thinking
-    #     blocks must go back unchanged, so don't rebuild it from just the text.
-    #  2. One response can hold several tool_use blocks. All their results go back
-    #     together, in a single user message, in the same order.
-    #  3. A tool is session.tools[name]: validate with tool.input_model.model_validate(
-    #     input), then call tool.fn(validated). Results are dicts: json.dumps them.    
+    request = base_request(model, SYSTEM.format(budget=session.budget), session.api_tools())
+    messages: list[dict] = [{"role": "user", "content": TASK.format(budget=session.budget)}]
 
     stop_reason = None
     reasons = {"max_tokens": "truncated", "end_turn": "no_report", "refusal": "refusal"}
+    totals = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+    }
+    costs = []
+
     for turn in range(max_turns):
-        turn_count = turn + 1 
+        turn_count = turn + 1
+        traj.log("llm_request", turn=turn_count, messages=messages)
+        start = time.monotonic()
         response = call_model({**request, "messages": messages})
+        traj.llm_response(response, latency_s=time.monotonic() - start)
+
+        for key in totals:
+            totals[key] += response["usage"].get(key) or 0
+        costs.append(cost_usd(response["model"], response["usage"]))
         messages.append({"role": "assistant", "content": response["content"]})
 
-        
         if response["stop_reason"] != "tool_use":
             stop_reason = reasons.get(response["stop_reason"], response["stop_reason"])
             break
@@ -85,41 +90,56 @@ def run(
         for block in response["content"]:
             if block["type"] == "tool_use":
                 name = block["name"]
+                traj.log("tool_call", id=block["id"], name=name, input=block["input"])
                 tool = session.tools.get(name)
                 try:
                     if tool is None:
                         raise ToolError(f"Unknown tool {name!r}. Available: {list(session.tools)}")
                     else:
                         args = tool.input_model.model_validate(block["input"])
-                        output = tool.fn(args) # a dict
-                        results.append({
-                                        "type": "tool_result",
-                                        "tool_use_id": block["id"],
-                                        "content": json.dumps(output),                        
-                                        "is_error": False,
-                                    })
+                        output = tool.fn(args)  # a dict
+                        results.append(
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": block["id"],
+                                "content": json.dumps(output),
+                                "is_error": False,
+                            }
+                        )
                 except (ToolError, ValidationError) as e:
-                    results.append({
-                        "type": "tool_result",
-                        "tool_use_id": block["id"],
-                        "content": str(e),
-                        "is_error": True,
-                    })
+                    results.append(
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": block["id"],
+                            "content": str(e),
+                            "is_error": True,
+                        }
+                    )
                     continue
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 (any other error is our bug)
                     stop_reason = "harness_error"
                     traj.log("error", error=str(e), kind=type(e).__name__)
                     break
-                
+
                 if name == "report_result":
                     stop_reason = "reported"
-        
-        if stop_reason is not None: 
+        for r in results:
+            traj.log(
+                "tool_result", id=r["tool_use_id"], content=r["content"], is_error=r["is_error"]
+            )
+        if stop_reason is not None:
             break
         messages.append({"role": "user", "content": results})
     else:
         stop_reason = "max_turns"
 
-    outcome = {**session.outcome(), "stop_reason": stop_reason, "turns": turn_count}
+    total_cost = None if None in costs else sum(costs)
+    outcome = {
+        **session.outcome(),
+        "stop_reason": stop_reason,
+        "turns": turn_count,
+        **totals,
+        "cost_usd": total_cost,
+    }
     traj.log("run_end", **outcome)
     return outcome
