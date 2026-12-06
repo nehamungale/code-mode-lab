@@ -57,3 +57,14 @@ def test_api_specs_are_flat_and_closed():
         assert schema["type"] == "object"
         assert schema.get("additionalProperties") is False
         assert "$defs" not in schema and "title" not in schema
+
+
+def test_no_fit_error_names_the_step_that_will_work():
+    """FAILURES.md #6: 'call fit_gp first' with 0 experiments sent the model in circles."""
+    s = LabSession(seed=0, budget=10)
+    with pytest.raises(ToolError, match="Run 3 more with run_experiment"):
+        call(s, "propose", {})
+    for p in (10, 20, 30):
+        call(s, "run_experiment", {**F, "polymer_pct": p})
+    with pytest.raises(ToolError, match="Call fit_gp first"):
+        call(s, "propose", {})

@@ -143,6 +143,12 @@ class LabSession:
 
     def _require_fit(self) -> int:
         if self.surrogate is None:
+            have = len(self.oracle.history)
+            if have < MIN_POINTS:
+                raise ToolError(
+                    f"No GP fitted yet, and fit_gp needs {MIN_POINTS} experiments (have "
+                    f"{have}). Run {MIN_POINTS - have} more with run_experiment first."
+                )
             raise ToolError("No GP fitted yet. Call fit_gp first.")
         return self.fitted_on
 
