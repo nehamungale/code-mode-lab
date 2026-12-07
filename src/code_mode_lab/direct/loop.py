@@ -4,10 +4,11 @@ import json
 import time
 from collections.abc import Callable
 
+import httpx
 from pydantic import ValidationError
 
 from ..lab.tools import LabSession, ToolError
-from ..llm import DEBUG_MODEL, base_request, create_message
+from ..llm import DEBUG_MODEL, APIError, base_request, create_message
 from ..telemetry.pricing import cost_usd
 from ..telemetry.trajectory import Trajectory
 from .prompt import SYSTEM, TASK
@@ -74,7 +75,12 @@ def run(
         turn_count = turn + 1
         traj.log("llm_request", turn=turn_count, messages=messages)
         start = time.monotonic()
-        response = call_model({**request, "messages": messages})
+        try:
+            response = call_model({**request, "messages": messages})
+        except (APIError, httpx.HTTPError) as e:
+            stop_reason = "api_error"
+            traj.log("error", error=str(e), kind=type(e).__name__)
+            break
         traj.llm_response(response, latency_s=time.monotonic() - start)
 
         for key in totals:

@@ -3,10 +3,12 @@
 import copy
 import dataclasses
 
+import httpx
 import pytest
 
 from code_mode_lab.direct.loop import run
 from code_mode_lab.lab.tools import LabSession
+from code_mode_lab.llm import APIError
 from code_mode_lab.telemetry.trajectory import Trajectory, read
 
 F = {"polymer_pct": 20, "surfactant_pct": 2, "compression_kn": 12}
@@ -43,7 +45,10 @@ class FakeModel:
         self.requests.append(copy.deepcopy(request))
         if len(self.responses) == 1 and self.repeat_last:
             return copy.deepcopy(self.responses[0])
-        return self.responses.pop(0)
+        out = self.responses.pop(0)
+        if isinstance(out, Exception):  # script an API failure (after retries gave up)
+            raise out
+        return out
 
 
 def go(fake, tmp_path, budget=5, **kw):
@@ -170,3 +175,24 @@ def test_other_endings(tmp_path, stop, expected):
     result, _, _ = go(fake, tmp_path)
     assert result["stop_reason"] == expected
     assert len(fake.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        APIError(529, "overloaded_error", "busy", httpx.Headers()),
+        httpx.ConnectError("connection refused"),
+    ],
+    ids=["api_error", "network_error"],
+)
+def test_api_failure_ends_the_run_cleanly(tmp_path, failure):
+    """Retries happen inside call_model; if it still raises, the run ends, it doesn't crash."""
+    fake = FakeModel(reply(tool_use("t1", "run_experiment", F)), failure)
+    result, events, _ = go(fake, tmp_path)
+    assert result["stop_reason"] == "api_error"
+    assert result["turns"] == 2  # the failed call was still a model call
+    assert result["experiments_used"] == 1  # work before the failure is kept and scored
+    assert result["input_tokens"] == 100  # only the call that answered is counted
+    [err] = [e for e in events if e["type"] == "error"]
+    assert err["data"]["kind"] == type(failure).__name__
+    assert sum(e["type"] == "run_end" for e in events) == 1
