@@ -3,16 +3,11 @@
 import argparse
 import json
 
-from .. import llm, ollama
 from ..lab.tools import LabSession
+from ..providers import PROVIDERS
 from ..retry import with_retries
 from ..telemetry.trajectory import Trajectory
 from .loop import run
-
-PROVIDERS = {
-    "anthropic": (llm.create_message, llm.DEBUG_MODEL),
-    "ollama": (ollama.create_message, ollama.LOCAL_MODEL),
-}
 
 p = argparse.ArgumentParser()
 p.add_argument("--provider", choices=PROVIDERS, default="anthropic")

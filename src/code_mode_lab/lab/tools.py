@@ -8,7 +8,7 @@ Errors come in two kinds, and the loop treats them differently:
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -35,7 +35,7 @@ class Tool:
     name: str
     description: str
     input_model: type[BaseModel]
-    fn: Callable[[Any], dict]
+    fn: Callable[[Any], dict | str]  # a str result is sent to the model as plain text
 
     def api_spec(self) -> dict:
         return {
@@ -43,6 +43,17 @@ class Tool:
             "description": self.description,
             "input_schema": _strip_titles(self.input_model.model_json_schema()),
         }
+
+
+class Session(Protocol):
+    """What an agent loop needs from a session. LabSession is one; codemode wraps one."""
+
+    budget: int
+    tools: dict[str, Tool]
+
+    def api_tools(self) -> list[dict]: ...
+
+    def outcome(self) -> dict: ...
 
 
 class LabSession:

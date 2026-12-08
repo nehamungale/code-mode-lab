@@ -7,7 +7,7 @@ from collections.abc import Callable
 import httpx
 from pydantic import ValidationError
 
-from ..lab.tools import LabSession, ToolError
+from ..lab.tools import Session, ToolError
 from ..llm import DEBUG_MODEL, APIError, base_request, create_message
 from ..telemetry.pricing import cost_usd
 from ..telemetry.trajectory import Trajectory
@@ -18,7 +18,7 @@ StopReason = str  # "reported" | "no_report" | "max_turns" | "truncated" | "refu
 
 
 def run(
-    session: LabSession,
+    session: Session,
     traj: Trajectory,
     *,
     model: str = DEBUG_MODEL,
@@ -108,7 +108,9 @@ def run(
                             {
                                 "type": "tool_result",
                                 "tool_use_id": block["id"],
-                                "content": json.dumps(output),
+                                "content": output
+                                if isinstance(output, str)
+                                else json.dumps(output),
                                 "is_error": False,
                             }
                         )
