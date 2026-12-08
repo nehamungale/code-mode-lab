@@ -1,0 +1,5 @@
+# Only runner.py goes into the image. Everything else here (stubs, bridge, and anything
+# that imports the lab) stays on the host, where the program can't read it.
+*
+!runner.py
+!Dockerfile
