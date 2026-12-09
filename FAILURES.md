@@ -2,6 +2,27 @@
 
 One entry per failure, newest first. Fields: what happened, cause, fix, how it is now caught.
 
+## 11. Code mode collapsed into direct mode: one tool call per execution (2026-12-09)
+- **What happened:** batch with qwen3-coder:30b (seeds 0-4, budget 8, commit `17a98c7`,
+  harness unchanged from #10). Both arms reported 5/5, so #10 was the model, not the harness.
+  But every code-mode program made exactly one tool call (`run_experiment(20, 2, 15)`, then
+  `fit_gp()`, then `propose()`, ...): 16-17 executions per run, median 17 turns vs 18 direct,
+  and about the same cached input tokens (39.4k vs 40.4k). Code mode added ~0.3 s container
+  start per call and saved nothing.
+- **Cause:** the model never composed calls into a program, so the property code mode relies
+  on (many calls, one model turn) never happened. Possible contributors, not separated: the
+  model's habits, a prompt that never says programs can loop, and a task (Bayesian
+  optimisation) whose loop the model may believe needs its judgement between every step.
+- **Fix:** not yet; a design question with a fairness catch (see session notes): telling the
+  model to compose changes the code-mode prompt only.
+- **First look at a longer task (one run, not a result):** same model and harness, seed 0,
+  budget 20 (`runs/20261209T093644Z-code-687f1fce.jsonl`): 51 sandbox calls in 16
+  executions (3.2 per execution), 20 experiments in 17 turns, reported regret 1.7. Composing
+  appeared without any prompt change once there was more work to do. Needs seeds and a
+  direct-mode run at budget 20 (whose ~45 turns would exceed the default 40-turn ceiling).
+- **Caught by:** `sandbox_calls / executions` near 1.0 in the batch summary. This ratio is
+  the headline diagnostic for code mode: it measures whether the arm was actually used.
+
 ## 10. The model announced a plan, then ended its turn; the loop ended the run (2026-12-09)
 - **What happened:** first multi-seed batch (qwen2.5:14b, seeds 0-4, budget 8, commit
   `da7a806`, summary `runs/batch-*.json`). 6 of 10 runs ended `no_report`: direct 2/5, code
