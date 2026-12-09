@@ -18,8 +18,12 @@ One entry per failure, newest first. Fields: what happened, cause, fix, how it i
 - **First look at a longer task (one run, not a result):** same model and harness, seed 0,
   budget 20 (`runs/20261209T093644Z-code-687f1fce.jsonl`): 51 sandbox calls in 16
   executions (3.2 per execution), 20 experiments in 17 turns, reported regret 1.7. Composing
-  appeared without any prompt change once there was more work to do. Needs seeds and a
-  direct-mode run at budget 20 (whose ~45 turns would exceed the default 40-turn ceiling).
+  appeared without any prompt change once there was more work to do.
+- **Direct mode at the same budget (one run, not a result):** seed 0, budget 20, max_turns 60
+  (`runs/20261209T113115Z-direct-77ee855d.jsonl`): reported after 53 turns, 19/20
+  experiments, 238k tokens (230k of them cached) vs code mode's 17 turns and 83k. Reported
+  regret 0.6 vs code mode's 1.7. Code mode used about a third of the turns and tokens; the
+  regret gap is one seed each, so no quality claim either way. Needs seeds at budget 20.
 - **Caught by:** `sandbox_calls / executions` near 1.0 in the batch summary. This ratio is
   the headline diagnostic for code mode: it measures whether the arm was actually used.
 
