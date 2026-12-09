@@ -24,12 +24,21 @@ Model `qwen3-coder:30b` through Ollama (local), seed 0 where there is one run.
 | model turns | 18 | 17 | 53 | 17 |
 | tokens | 42k | 42k | 238k | 83k |
 | lab calls per program | – | 1.0 | – | 3.2 |
+| est. cost at Claude Sonnet 5.5 prices | – | – | $0.056 | $0.041 |
+| wall-clock time | – | – | 10.3 min | 11.4 min |
 
 - **Short task:** code mode collapsed into direct mode. Every program made one tool call,
   so it saved nothing ([FAILURES #11](FAILURES.md)).
 - **Longer task:** the model started composing calls (3.2 per program) and used about a
   third of the turns and tokens. One run per mode, so this is a first look, not a result.
   Answer quality (regret) shows no winner at these sample sizes.
+- **Tokens are not cost.** Most of direct mode's extra tokens were cache hits, the cheapest
+  kind, and output tokens were about the same in both modes. Priced at
+  [Claude Sonnet 5.5 list prices](https://platform.claude.com/docs/en/about-claude/pricing),
+  code mode is ~26% cheaper, not 3×. This is an estimate: the runs used a local model, so
+  the token counts are Ollama's, and cache writes are not counted.
+- **Fewer turns did not mean faster.** Code mode took longer in wall-clock time. Its
+  sandbox time was 36 s in total; the rest was the local model writing longer turns.
 - **An agent's "done" is not evidence.** In an early run, code mode's program defined its own
   fake lab, optimised it and reported an answer after 0 real experiments
   ([FAILURES #9](FAILURES.md)). The host now refuses programs that redefine a lab tool.
