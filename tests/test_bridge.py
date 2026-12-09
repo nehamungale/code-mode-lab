@@ -157,3 +157,12 @@ def test_tool_calls_are_logged_like_direct_mode():
     assert result["id"] == call["id"] and result["is_error"] is False
     assert '"dissolution_pct"' in result["content"]  # JSON, as in direct mode
     assert events[3][1]["is_error"] is True
+
+
+def test_completed_calls_are_kept_when_the_program_fails_later():
+    """FAILURES.md #8: side effects before a crash stand, so the result must list them."""
+    r, *_ = go("run_experiment(20, 2, 12)\ntry:\n    fit_gp()\nexcept ToolError:\n    pass\n1 / 0")
+    assert r.status == "error"
+    assert [c["tool"] for c in r.completed] == ["run_experiment"]  # the refused call isn't
+    assert r.completed[0]["args"]["polymer_pct"] == 20
+    assert "dissolution_pct" in r.completed[0]["value"]

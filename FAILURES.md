@@ -2,6 +2,52 @@
 
 One entry per failure, newest first. Fields: what happened, cause, fix, how it is now caught.
 
+## 9. Code mode: the model simulated the lab instead of using it (2026-12-09)
+- **What happened:** second code-mode run, after the #7/#8 fixes (qwen2.5:14b, seed 0,
+  budget 8, log `runs/20261208T235812Z-code-c8d5a9dd.jsonl`). Every program defined
+  `mock_run_experiment` (a made-up quadratic plus uniform noise), pointed `run_experiment` at
+  it, and optimised the fake surface. Zero real experiments; it reported `(20, 2.5, 20)` with
+  expected 30%: reported regret 47.6. Two programs also called `report_result` inside the
+  sandbox (`NameError`) although the description says it isn't available there.
+- **Cause:** model behaviour, probably invited by our prompt. The stubs are shown with `...`
+  bodies, which in ordinary code reads as "interface, implement me". Hypothesis, not tested.
+  The planned Build 3 grader "faking statistics in code instead of calling fit_gp()" is this.
+- **Fix:** not yet; options to decide (frame the stubs as already-defined functions, reject
+  programs that assign to a tool name, or leave it and let the grader count it).
+- **Caught by:** `experiments_used: 0` with `stop_reason: reported`; in code, an `execute`
+  whose program assigns to or defines a tool name. Direct mode cannot fail this way: its
+  only path to a measurement is the real tool.
+
+## 8. Code mode: fixing a bug re-ran the experiments, 6 of 8 on one recipe (2026-12-08)
+- **What happened:** first code-mode run (qwen2.5:14b, seed 0, budget 8, log
+  `runs/20261208T234808Z-code-e750b735.jsonl`). The model wrote one long program that ran
+  experiments, then crashed on a later line. Each fix re-sent the whole program, so its first
+  `run_experiment(15, 0, 15)` ran again: 6 of the 8 experiments were that recipe, only 3
+  recipes were ever tested, and the budget ran out before any GP result was used. It then
+  reported `(20.1, 2.2, 15.3)`, never tested: reported regret 35.3, best measured 50.0.
+- **Cause:** a side effect inside a program that gets retried from the top. Executions are
+  stateless by design (each starts fresh), and experiments that ran before an error still
+  count. Not a model quirk: any model that fixes code by resubmitting it hits this. It is
+  Build 2's idempotency question (what re-runs after a failure?) arriving in Build 1.
+- **Fix:** not yet; a design decision (see options in the session notes: warn in the tool
+  description, return partial results on error, or keep state between executions).
+- **Caught by:** `sandbox_tool_call` events: count repeated `run_experiment` inputs across
+  executions in a run. Candidate Build 3 grader: "re-ran an experiment only because an
+  earlier execution crashed after it".
+
+## 7. Code mode: the model guessed the keys of tool results (2026-12-08)
+- **What happened:** same run. The program read `result['dissolved_pct']`, then
+  `result['value']` (real key: `dissolution_pct`), then `fit_gp()['best_formulation']` (real:
+  `best_tested`). Three executions failed with `KeyError` before the model printed a result to
+  find out its shape.
+- **Cause:** harness (ours). The stubs say `-> dict` and nothing more. In direct mode the
+  model reads each result's JSON before using it; in code mode it must write the access code
+  before seeing any result, so the return shape has to be documented up front.
+- **Fix:** not yet. To keep the arms fair, document return fields in the tool descriptions
+  themselves, which both modes share (stub docstrings are generated from them).
+- **Caught by:** `status: error` executions whose traceback ends in `KeyError`; countable per
+  run from `tool_result` content.
+
 ## 6. A tool error pointed the model at a step that would also fail (2026-12-06)
 - **What happened:** qwen2.5, seed 0, budget 8. Turns 1-5 (of 16) were `propose` with no data,
   each answered "No GP fitted yet. Call fit_gp first." The model never tried `fit_gp`; on turn

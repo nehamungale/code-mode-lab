@@ -6,7 +6,7 @@ import pytest
 
 from code_mode_lab.codemode import normalize as norm
 from code_mode_lab.codemode import runner, sandbox
-from code_mode_lab.codemode.stubs import stub_source
+from code_mode_lab.codemode.stubs import api_reference, stub_source
 from code_mode_lab.lab.tools import LabSession
 
 # --- normalize ---
@@ -47,14 +47,14 @@ def test_runner_and_normalize_agree_on_the_entry_point():
 # --- stubs ---
 
 
-def test_stubs_are_valid_typed_python_with_ranges():
+def test_api_reference_is_documentation_not_stubs_to_implement():
+    """FAILURES.md #9: `def f(...): ...` read as 'implement me', and the model faked the lab."""
     s = LabSession(seed=0, budget=3)
-    src = stub_source(s.tools.values(), bodies=False)
-    compile(src, "<stubs>", "exec")
-    assert "def run_experiment(polymer_pct: float, surfactant_pct: float, " in src
-    assert "def fit_gp() -> dict:" in src
-    assert "(5 to 40)" in src and "class ToolError(Exception)" in src
-    assert "_call" not in src  # the prompt version shows no plumbing
+    ref = api_reference(s.tools.values())
+    assert "run_experiment(polymer_pct: float, surfactant_pct: float, " in ref
+    assert "fit_gp() -> dict" in ref and "(5 to 40)" in ref and "ToolError" in ref
+    assert "Returns: dissolution_pct" in ref
+    assert "def " not in ref and "..." not in ref and "_call" not in ref
 
 
 def test_stub_bodies_forward_to_call():
@@ -143,3 +143,40 @@ def test_long_output_keeps_the_tail():
         out = r.read()["output"]
     assert out.startswith("[...") and out.endswith("4999\n")
     assert len(out) < runner.MAX_OUTPUT_CHARS + 100
+
+
+# --- the tool-name guard (FAILURES.md #9) ---
+
+TOOLS = ("run_experiment", "fit_gp")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def run_experiment(a, b, c):\n    return {}",
+        "run_experiment = lambda *a: {}",
+        "def mock(*a):\n    return {}\nrun_experiment = mock",
+        "from random import random as fit_gp",
+        "def helper(run_experiment):\n    return run_experiment(1, 2, 3)",
+        "for fit_gp in range(3):\n    pass",
+        "class run_experiment:\n    pass",
+    ],
+    ids=["def", "lambda", "reassign", "import_as", "parameter", "loop_var", "class"],
+)
+def test_redefining_a_tool_is_refused(source):
+    with pytest.raises(norm.CodeError, match="real lab tool") as e:
+        norm.normalize(source, protected=TOOLS)
+    assert e.value.rule == "redefines_tool"
+
+
+def test_calling_and_wrapping_tools_is_fine():
+    ok = "def run_exp(p):\n    return run_experiment(p, 2, 12)\nr = [run_exp(p) for p in (10, 20)]\nr"
+    norm.normalize(ok, protected=TOOLS)  # no error
+
+
+def test_unavailable_tool_is_refused_with_a_pointer():
+    with pytest.raises(norm.CodeError, match="separate tool") as e:
+        norm.normalize(
+            "report_result(20, 2, 12, 50)", protected=TOOLS, unavailable=["report_result"]
+        )
+    assert e.value.rule == "unavailable_tool"

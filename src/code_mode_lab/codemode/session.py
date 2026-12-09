@@ -14,10 +14,12 @@ from ..lab.tools import LabSession, Tool, ToolError
 from . import sandbox
 from .bridge import ExecResult, OnEvent, run_code
 from .runner import MAX_OUTPUT_CHARS
-from .stubs import stub_source
+from .stubs import api_reference
 
 ALLOWED = ("run_experiment", "fit_gp", "predict", "propose")  # not report_result: design (a)
 MAX_VALUE_CHARS = 4000
+MAX_COMPLETED_LINES = 30  # most recent calls, if more
+MAX_CALL_CHARS = 300
 
 
 class ExecuteInput(BaseModel):
@@ -31,12 +33,12 @@ class SandboxFailure(Exception):
 
 
 def execute_description(lab: LabSession, timeout_s: float, max_calls: int) -> str:
-    stubs = stub_source((lab.tools[name] for name in ALLOWED), bodies=False)
-    return f"""Run a Python program in a sandbox. The program can call these functions; each \
-call is a real tool call (run_experiment uses your experiment budget):
+    reference = api_reference(lab.tools[name] for name in ALLOWED)
+    return f"""Run a Python program in a sandbox. These functions are already defined in the \
+program and act on the real lab: call them directly. Never define, replace or simulate \
+them; results only count if they come from these calls. run_experiment uses your budget.
 
-```python
-{stubs}```
+{reference}
 
 Rules:
 - The value of the program's last expression is returned to you. Return a compact summary,
@@ -44,6 +46,8 @@ Rules:
 - print() output is shown too (last {MAX_OUTPUT_CHARS} characters).
 - Each execute starts fresh: variables do not persist between executions.
 - A tool that rejects a call raises ToolError, which your program can catch.
+- If a program fails, tool calls that completed before the error still count (experiments
+  use budget). They are listed in the error result: reuse those values, don't re-run them.
 - Limits: {timeout_s:g} seconds, {max_calls} tool calls. Standard library only, no network,
   only /tmp is writable.
 - report_result is not available inside the program: call it as a separate tool."""
@@ -90,9 +94,10 @@ class CodeModeSession:
             timeout_s=self._timeout_s,
             max_calls=self._max_calls,
             on_event=lambda type, data: self._log(f"sandbox_{type}", data),
+            unavailable=("report_result",),
         )
         # For the chart, not the model: every execution's cost and outcome.
-        self._log("execution", {"status": r.status, "calls": r.calls,
+        self._log("execution", {"status": r.status, "calls": r.calls, "rejected": r.rejected,
                                 "duration_s": round(r.duration_s, 3)})  # fmt: skip
         if r.status in ("protocol_error", "harness_error"):
             raise SandboxFailure(f"{r.status}: {r.error}")
@@ -134,6 +139,8 @@ def format_result(r: ExecResult) -> str:
         lines.append(f"output:\n{output}")
     if r.error:
         lines.append(f"error:\n{r.error.rstrip()}")
+    if r.status != "ok" and r.completed:
+        lines.append(_completed_section(r.completed))
 
     if r.status == "ok" and r.value is None and not output:
         lines.append(
@@ -141,3 +148,17 @@ def format_result(r: ExecResult) -> str:
             "if that line is an expression, e.g. `results` rather than `x = results`.)"
         )
     return "\n".join(lines)
+
+
+def _completed_section(completed: list[dict]) -> str:
+    """Calls whose side effects stand although the program failed (FAILURES.md #8)."""
+    shown = completed[-MAX_COMPLETED_LINES:]
+    header = "completed before the error (these still count; reuse, don't re-run):"
+    if len(shown) < len(completed):
+        header += f"\n[{len(completed) - len(shown)} earlier calls not shown]"
+    rows = []
+    for c in shown:
+        args = ", ".join(f"{k}={v!r}" for k, v in c["args"].items())
+        row = f"{c['tool']}({args}) -> {json.dumps(c['value'])}"
+        rows.append(row if len(row) <= MAX_CALL_CHARS else row[:MAX_CALL_CHARS] + " [...]")
+    return header + "\n" + "\n".join(rows)

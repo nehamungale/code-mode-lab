@@ -9,7 +9,7 @@ import json
 import threading
 import time
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
@@ -41,6 +41,10 @@ class ExecResult:
     output: str = ""  # the program's captured prints (trimmed)
     calls: int = 0  # tool calls the host answered
     duration_s: float = 0.0
+    # Calls that succeeded, in order: {"tool", "args", "value"}. Their side effects
+    # stand even if the program failed later, so the model must be told about them.
+    completed: list[dict] = field(default_factory=list)
+    rejected: str | None = None  # CodeError rule if refused before running, e.g. "redefines_tool"
 
 
 # --- the messages the sandbox may send; anything else is a protocol error ---
@@ -82,12 +86,13 @@ def run_code(
     timeout_s: float = 30.0,
     max_calls: int = 200,
     on_event: OnEvent | None = None,
+    unavailable: Collection[str] = (),
 ) -> ExecResult:
-    """What the code-mode loop calls: normalise the model's code, then execute it."""
+    """What the code-mode loop calls: normalise and check the model's code, then execute it."""
     try:
-        program = normalize(source)
-    except CodeError as e:
-        return ExecResult("error", error=str(e))  # no sandbox needed to report a typo
+        program = normalize(source, protected=allowed, unavailable=unavailable)
+    except CodeError as e:  # no sandbox needed to refuse it
+        return ExecResult("error", error=str(e), rejected=e.rule)
     stubs = stub_source(session.tools[name] for name in allowed)
     return execute(
         session,
@@ -153,9 +158,11 @@ def execute(
     log = on_event or (lambda type, data: None)
     started = time.monotonic()
     calls = 0
+    completed: list[dict] = []
 
     def result(status: Status, **fields: Any) -> ExecResult:
-        return ExecResult(status, calls=calls, duration_s=time.monotonic() - started, **fields)
+        elapsed = time.monotonic() - started
+        return ExecResult(status, calls=calls, duration_s=elapsed, completed=completed, **fields)
 
     proc = start()
 
@@ -215,6 +222,7 @@ def execute(
                 output = tool.fn(tool.input_model.model_validate(msg.args))
                 reply = {"type": "result", "id": msg.id, "value": output}
                 content, is_error = json.dumps(output), False
+                completed.append({"tool": msg.tool, "args": msg.args, "value": output})
             except (ToolError, ValidationError) as e:  # the model's mistake: tell its code
                 reply = {"type": "error", "id": msg.id, "message": str(e)}
                 content, is_error = str(e), True

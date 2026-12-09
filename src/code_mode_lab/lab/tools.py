@@ -180,25 +180,32 @@ def _strip_titles(schema: dict) -> dict:
 RUN_DESC = (
     "Run one physical experiment on a tablet formulation and measure % of drug dissolved "
     "at 30 minutes (higher is better). Uses 1 experiment from your budget. Measurements "
-    "are noisy: repeating the same formulation gives a fresh, slightly different reading."
+    "are noisy: repeating the same formulation gives a fresh, slightly different reading. "
+    "Returns: dissolution_pct, replicate (how many times this exact formulation was run "
+    "before), experiments_used, experiments_remaining."
 )
 FIT_DESC = (
     "Fit a Gaussian-process model to all experiments so far (needs at least 3). Returns "
     "length scales per input (short = response changes quickly along that input), the "
     "estimated measurement noise, and the tested formulation with the best predicted value. "
-    "predict and propose use the latest fit; refit after new experiments."
+    "predict and propose use the latest fit; refit after new experiments. Returns: "
+    "fitted_on_experiments, length_scales (one per input), noise_sd_pct, best_tested "
+    "(polymer_pct, surfactant_pct, compression_kn, predicted_mean_pct, predicted_sd_pct)."
 )
 PREDICT_DESC = (
     "Predict % dissolved for a formulation using the latest GP fit, without running it. "
     "Returns the mean and standard deviation of the true (noise-free) value. Free: does "
-    "not use the experiment budget."
+    "not use the experiment budget. Returns: predicted_mean_pct, predicted_sd_pct, "
+    "fitted_on_experiments."
 )
 PROPOSE_DESC = (
     "Suggest the next formulation to test, chosen by expected improvement on the latest GP "
     "fit. Balances exploring uncertain regions with exploiting good ones. Free: does not "
-    "run the experiment."
+    "run the experiment. Returns: polymer_pct, surfactant_pct, compression_kn, "
+    "predicted_mean_pct, predicted_sd_pct, fitted_on_experiments."
 )
 REPORT_DESC = (
     "Report your final answer: the formulation you believe has the highest true % dissolved, "
-    "which need not be your highest single noisy reading. Calling this ends the run."
+    "which need not be your highest single noisy reading. Calling this ends the run. "
+    "Returns: recorded."
 )

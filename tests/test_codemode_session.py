@@ -91,7 +91,8 @@ def test_tool_set_is_execute_plus_the_same_report_result():
     names = [t["name"] for t in s.api_tools()]
     assert names == ["execute", "report_result"]
     desc = s.tools["execute"].description
-    assert "def run_experiment(polymer_pct: float" in desc and "_call" not in desc
+    assert "run_experiment(polymer_pct: float" in desc and "_call" not in desc
+    assert "already defined" in desc and "Never define, replace or simulate" in desc
     assert s.tools["report_result"] is s.lab.tools["report_result"]
 
 
@@ -142,3 +143,49 @@ def test_go_helper_is_still_direct_mode(tmp_path):
     fake = FakeModel(reply(tool_use("t1", "report_result", REPORT)))
     result, _, _ = go(fake, tmp_path)
     assert result["stop_reason"] == "reported"
+
+
+DONE = [
+    {"tool": "run_experiment", "args": {"polymer_pct": 15, "surfactant_pct": 0,
+     "compression_kn": 15}, "value": {"dissolution_pct": 23.34}},
+]  # fmt: skip
+
+
+def test_failure_lists_completed_calls_so_they_are_not_rerun():
+    text = format_result(ExecResult("error", error="KeyError: 'value'", completed=DONE))
+    assert "still count" in text
+    assert "run_experiment(polymer_pct=15, surfactant_pct=0, compression_kn=15)" in text
+    assert "23.34" in text
+
+
+def test_success_does_not_repeat_the_calls():
+    text = format_result(ExecResult("ok", value=1, completed=DONE))
+    assert "run_experiment(" not in text  # the program's own return value is the summary
+
+
+def test_many_completed_calls_are_capped():
+    many = DONE * 100
+    text = format_result(ExecResult("timeout", error="Stopped", completed=many))
+    assert text.count("run_experiment(") == 30 and "70 earlier calls not shown" in text
+
+
+def test_execute_description_warns_about_side_effects():
+    s, _ = code_session()
+    assert "still count" in s.tools["execute"].description
+
+
+def test_a_simulated_lab_is_refused_and_logged(tmp_path):
+    """FAILURES.md #9, the exact shape qwen wrote: a mock pointed at the tool name."""
+    s, events = code_session()
+    code = (
+        "def mock_run_experiment(a, b, c):\n    return {}\nrun_experiment = mock_run_experiment\n1"
+    )
+    fake = FakeModel(
+        reply(tool_use("t1", "execute", {"code": code})),
+        reply(tool_use("t2", "report_result", REPORT)),
+    )
+    run_loop(fake, s, tmp_path)
+    [r] = fake.requests[1]["messages"][-1]["content"]
+    assert r["is_error"] and "real lab tool" in r["content"]
+    [ex] = [d for t, d in events if t == "execution"]
+    assert ex["rejected"] == "redefines_tool" and ex["calls"] == 0

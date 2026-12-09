@@ -68,3 +68,20 @@ def test_no_fit_error_names_the_step_that_will_work():
         call(s, "run_experiment", {**F, "polymer_pct": p})
     with pytest.raises(ToolError, match="Call fit_gp first"):
         call(s, "propose", {})
+
+
+def test_documented_return_fields_match_what_tools_return():
+    """FAILURES.md #7: in code mode the model writes result['key'] before seeing a result,
+    so the description must list the real keys. This stops the docs drifting."""
+    s = LabSession(seed=0, budget=10)
+    outputs = {"run_experiment": call(s, "run_experiment", F)}
+    for p in (10, 30):
+        call(s, "run_experiment", {**F, "polymer_pct": p})
+    outputs["fit_gp"] = call(s, "fit_gp", {})
+    outputs["predict"] = call(s, "predict", F)
+    outputs["propose"] = call(s, "propose", {})
+    outputs["report_result"] = call(s, "report_result", {**F, "expected_dissolution_pct": 50})
+    for name, out in outputs.items():
+        returns = s.tools[name].description.split("Returns:")[1]
+        for key in out:
+            assert key in returns, f"{name} returns {key!r} but its description doesn't say so"
