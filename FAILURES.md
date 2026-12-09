@@ -2,6 +2,22 @@
 
 One entry per failure, newest first. Fields: what happened, cause, fix, how it is now caught.
 
+## 10. The model announced a plan, then ended its turn; the loop ended the run (2026-12-09)
+- **What happened:** first multi-seed batch (qwen2.5:14b, seeds 0-4, budget 8, commit
+  `da7a806`, summary `runs/batch-*.json`). 6 of 10 runs ended `no_report`: direct 2/5, code
+  4/5. Typical last message: "First, I will run the initial experiments to gather some
+  data." with `stop_reason: end_turn` and no tool call. Code seed 4 replied entirely in Thai
+  and stopped. In 2 code runs the first action was `report_result({})`. Code mode ran zero
+  real experiments across all 5 seeds; direct ran 32.
+- **Cause:** both. The model (14B, local) often narrates instead of acting, and more so with
+  the long code-mode tool description. The harness treats the first reply without a tool call
+  as final, so a run can end before any work, which no production agent loop would accept.
+- **Fix:** not yet; a loop design decision, applied to both arms (e.g. a bounded "continue"
+  nudge when the model ends its turn without reporting). Model choice is the other lever: a
+  coder model may suit code mode better (the harness-vs-model question).
+- **Caught by:** `stop_reason: no_report` with few turns in the batch summary; the last
+  `llm_response` holds the narration. Countable per arm and seed.
+
 ## 9. Code mode: the model simulated the lab instead of using it (2026-12-09)
 - **What happened:** second code-mode run, after the #7/#8 fixes (qwen2.5:14b, seed 0,
   budget 8, log `runs/20261208T235812Z-code-c8d5a9dd.jsonl`). Every program defined
