@@ -14,6 +14,11 @@ same tools, driven two ways. No agent frameworks.
 Both arms run through the same agent loop; only the way the model reaches the tools changes.
 A third arm, search + execute for large APIs, is planned and not built yet.
 
+**Visual summary:** [one-screen panel](https://nehamungale.github.io/code-mode-lab/panel/) ·
+[replay of the two budget-20 runs](https://nehamungale.github.io/code-mode-lab/panel/replay.html)
+(plays back the logged runs; no model runs). Both pages are built from the run logs by
+`panel/build_data.py`; hover a number to see which log entry it came from.
+
 ## Findings so far
 
 Model `qwen3-coder:30b` through Ollama (local), seed 0 where there is one run.

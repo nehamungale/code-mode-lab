@@ -10,3 +10,6 @@ runs/*
 # Local only: personal project instructions and Claude Code settings
 CLAUDE.md
 .claude/
+
+# Panel: rebuilt by panel/build_data.py (index.html and replay.html embed what they need)
+panel/data.json

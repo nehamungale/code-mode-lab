@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>code-mode-lab: replay</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{
+  --bg:#fbfaf7; --ink:#1d232b; --mute:#5b6470; --faint:#9aa1aa; --rule:#e2e0da;
+  --blue:#2f5d8a; --blue-bg:#f4f7fa; --red:#a8433a; --red-bg:#f7e9e7; --grey-bg:#f1f0eb;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --serif: "Iowan Old Style", Georgia, "Times New Roman", serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 var(--sans)}
+body{display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:16px;padding:11px 40px;border-bottom:1px solid var(--rule)}
+header a{font:600 15px var(--mono);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--faint)}
+header .what{color:var(--mute);font-size:14.5px;flex:1}
+header .what b{color:var(--ink)}
+.ctl{display:flex;gap:6px;align-items:center}
+.ctl button{font:14px var(--sans);border:1px solid #cfd5dc;background:#fff;padding:4px 11px;border-radius:3px;cursor:pointer;color:var(--ink)}
+.ctl button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.clock{font:600 15px var(--mono);min-width:150px;text-align:right}
+main{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:28px;padding:14px 40px 10px;min-height:0}
+.lane{display:flex;flex-direction:column;min-height:0}
+.lane h2{font:600 24px/1.2 var(--serif);margin:0 0 2px}
+.lane .how{color:var(--mute);font-size:14px;margin-bottom:8px}
+.ctr{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--ink);border-bottom:1px solid var(--rule)}
+.ctr div{padding:6px 0 7px}
+.ctr small{display:block;font-size:12px;color:var(--mute)}
+.ctr b{font:600 24px var(--sans);font-variant-numeric:tabular-nums}
+.ctr .code b{color:var(--blue)}
+.status{font-size:14px;color:var(--mute);height:26px;padding-top:5px}
+.status .dot{display:inline-block;width:8px;height:8px;border-radius:4px;background:#d9a441;margin-right:6px;animation:p 1s infinite}
+@keyframes p{50%{opacity:.25}}
+.feed{flex:1;overflow:hidden;position:relative;border-top:1px solid var(--rule)}
+.feed .inner{position:absolute;left:0;right:0;bottom:0}
+.turn{padding:6px 0 7px;border-bottom:1px solid var(--rule)}
+.turn .th{font-size:12px;color:var(--faint);margin-bottom:3px}
+.turn .say{font-size:13.5px;color:var(--mute);margin-bottom:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.call{font:14px var(--mono);display:flex;gap:8px;align-items:baseline}
+.call .fn{color:var(--ink)} .call .arr{color:var(--faint)}
+.call .out{color:var(--blue);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.call.err .out{color:var(--red)}
+.exp{background:var(--blue);color:#fff;font:600 11px var(--sans);padding:1px 6px;border-radius:2px}
+.prog{background:var(--blue-bg);border:1px dashed #b9cde0;padding:6px 10px;margin-top:2px}
+.prog pre{margin:0 0 4px;font:12.5px/1.4 var(--mono);color:#3a4350;overflow:hidden;white-space:pre}
+.prog .ic{font:13.5px var(--mono);padding-left:12px;display:flex;gap:8px;white-space:nowrap;overflow:hidden}
+.prog .ic .out{color:var(--blue)}
+.prog .sum{font-size:12.5px;color:var(--blue);margin-top:3px}
+.done{margin-top:6px;padding:8px 12px;background:var(--grey-bg);border-left:3px solid var(--ink);font-size:15px}
+footer{padding:7px 40px;border-top:1px solid var(--rule);font-size:13px;color:var(--mute);display:flex;gap:18px}
+footer kbd{font:12px var(--mono);border:1px solid #cfd5dc;border-radius:2px;padding:0 4px;background:#fff}
+.n{border-bottom:1px dotted var(--faint);cursor:help}
+</style>
+</head>
+<body>
+<header>
+  <a href="index.html">code-mode-lab</a>
+  <span class="what" id="what"></span>
+  <span class="ctl" id="ctl"></span>
+  <span class="clock" id="clock"></span>
+</header>
+<main id="main"></main>
+<footer id="foot"></footer>
+<script>
+const D = /*__DATA__*/null;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const cfg = D.direct.config;
+document.getElementById("what").innerHTML =
+  `Replay of the logged runs, <b>no model running</b> · ${esc(cfg.model)} · seed ${cfg.seed} · ${cfg.budget} experiments allowed`;
+document.getElementById("foot").innerHTML =
+  `<span>Times are the real gaps between log events, sped up.</span><span>Cost: estimate at ${esc(D.price.model)} prices; the runs used a local model.</span>
+   <span style="margin-left:auto"><kbd>space</kbd> play/pause · <kbd>R</kbd> restart · <kbd>E</kbd> end · <kbd>←</kbd><kbd>→</kbd> speed</span>`;
+
+const fmt = v => typeof v === "number" ? (Number.isInteger(v) ? v : v.toFixed(1)) : JSON.stringify(v);
+const args = inp => Object.values(inp || {}).map(fmt).join(", ");
+function short(name, out){
+  if (out == null) return "";
+  try { const j = JSON.parse(out);
+    if (j.dissolution_pct != null) return `${j.dissolution_pct}%`;
+    if (name === "propose" && j.polymer_pct != null) return `next: (${[j.polymer_pct, j.surfactant_pct, j.compression_kn].map(fmt).join(", ")}), predicted ${fmt(j.predicted_mean_pct)}%`;
+    if (name === "fit_gp" && j.fitted_on_experiments != null) return `GP fitted on ${j.fitted_on_experiments} experiments`;
+    if (name === "report_result") return "recorded";
+    return JSON.stringify(j).slice(0, 60);
+  } catch(e) { return String(out).split("\n")[0].slice(0, 60); }
+}
+const mmss = t => `${String(Math.floor(t/60)).padStart(2,"0")}:${String(Math.floor(t%60)).padStart(2,"0")}`;
+
+const lanes = [
+  {k:"direct", title:"Direct", how:"one tool call per model turn; every result goes back into context"},
+  {k:"code", title:"Code mode", how:"the model writes a program; it runs in the sandbox; only the result comes back"},
+];
+const main = document.getElementById("main");
+lanes.forEach(L => {
+  const el = document.createElement("div"); el.className = "lane";
+  el.innerHTML = `<h2>${L.title}</h2><div class="how">${L.how}</div>
+    <div class="ctr ${L.k}"><div><small>model turns</small><b data-c="turns">0</b></div><div><small>tokens</small><b data-c="tokens">0</b></div>
+      <div><small>est. cost</small><b data-c="cost">$0</b></div><div><small>experiments</small><b data-c="exps">0</b></div></div>
+    <div class="status" data-c="status"></div><div class="feed"><div class="inner"></div></div>`;
+  main.appendChild(el); L.el = el; L.run = D[L.k];
+});
+const END = Math.max(D.direct.end.t, D.code.end.t);
+
+function render(T){
+  lanes.forEach(L => {
+    const run = L.run, q = s => L.el.querySelector(`[data-c="${s}"]`);
+    let turns = 0, tokens = 0, cost = 0, exps = 0, html = "", status = "";
+    for (const t of run.turns) {
+      if (T < t.t_req) break;
+      if (T < t.t_resp) { status = `<span class="dot"></span>turn ${t.turn}: model generating… ${Math.floor(T - t.t_req)} s`; break; }
+      turns++; const u = t.usage; tokens += u.input_tokens + (u.cache_read_input_tokens||0) + u.output_tokens; cost += t.cost;
+      let body = t.text ? `<div class="say">${esc(t.text)}</div>` : "";
+      for (const c of t.calls) {
+        if (c.name === "execute") {
+          const lines = (c.input.code || "").split("\n").filter(l => l.trim()).slice(0, 6);
+          let ic = "";
+          for (const i of c.inner) { if (T < i.t) { status = `<span class="dot"></span>turn ${t.turn}: program running in the sandbox`; break; }
+            if (i.name === "run_experiment" && !i.err) exps++;
+            ic += `<div class="ic"><span>${i.name === "run_experiment" ? '<span class="exp">exp</span> ' : ""}${esc(i.name)}(${esc(args(i.input))})</span><span class="arr">→</span><span class="out">${esc(short(i.name, i.out))}</span></div>`; }
+          const ex = c.execution && T >= (c.t_out ?? 1e9) ? `<div class="sum">${c.execution.calls} lab call${c.execution.calls===1?"":"s"} inside one program · sandbox ${c.execution.duration_s.toFixed(1)} s</div>` : "";
+          body += `<div class="prog"><pre>${esc(lines.join("\n"))}${(c.input.code||"").split("\n").filter(l=>l.trim()).length > 6 ? "\n…" : ""}</pre>${ic}${ex}</div>`;
+        } else {
+          const shown = T >= (c.t_out ?? 1e9);
+          if (shown && c.name === "run_experiment" && !c.err) exps++;
+          body += `<div class="call ${c.err ? "err" : ""}">${c.name === "run_experiment" ? '<span class="exp">exp</span>' : ""}<span class="fn">${esc(c.name)}(${esc(args(c.input))})</span>${shown ? `<span class="arr">→</span><span class="out">${esc(short(c.name, c.out))}</span>` : ""}</div>`;
+        }
+      }
+      html += `<div class="turn"><div class="th">turn ${t.turn} · model ${(t.t_resp - t.t_req).toFixed(0)} s</div>${body}</div>`;
+    }
+    if (T >= run.end.t) { const e = run.end;
+      status = "";
+      html += `<div class="done"><b>${esc(e.stop_reason)}</b> after ${e.turns} turns · ${e.experiments_used} / ${e.budget} experiments · log time ${mmss(e.t)}</div>`; }
+    q("turns").textContent = turns; q("tokens").textContent = tokens >= 1000 ? Math.round(tokens/1000) + "k" : tokens;
+    q("cost").textContent = "$" + cost.toFixed(3); q("exps").textContent = `${exps} / ${run.config.budget}`;
+    q("status").innerHTML = status;
+    L.el.querySelector(".inner").innerHTML = html;
+  });
+  document.getElementById("clock").textContent = `log time ${mmss(Math.min(T, END))}`;
+}
+
+const SPEEDS = [10, 20, 30, 60, 120];
+let si = 2, T = 0, playing = false, last = null;
+const ctl = document.getElementById("ctl");
+function drawCtl(){
+  ctl.innerHTML = `<button id="pp">${playing ? "❚❚ pause" : "▶ play"}</button>` +
+    SPEEDS.map((s, i) => `<button class="${i===si?"on":""}" data-i="${i}">${s}×</button>`).join("") + `<button id="rs">↺</button>`;
+  ctl.querySelector("#pp").onclick = toggle; ctl.querySelector("#rs").onclick = restart;
+  ctl.querySelectorAll("[data-i]").forEach(b => b.onclick = () => { si = +b.dataset.i; drawCtl(); });
+}
+function toggle(){ if (T >= END) T = 0; playing = !playing; last = null; drawCtl(); if (playing) requestAnimationFrame(tick); }
+function restart(){ T = 0; playing = false; drawCtl(); render(T); }
+function tick(now){
+  if (!playing) return;
+  if (last != null) T += (now - last) / 1000 * SPEEDS[si];
+  last = now;
+  if (T >= END) { T = END; playing = false; drawCtl(); }
+  render(T);
+  if (playing) requestAnimationFrame(tick);
+}
+document.addEventListener("keydown", e => {
+  if (e.key === " ") { toggle(); e.preventDefault(); }
+  else if (e.key === "r" || e.key === "R") restart();
+  else if (e.key === "e" || e.key === "E") { T = END; playing = false; drawCtl(); render(T); }
+  else if (e.key === "ArrowRight") { si = Math.min(SPEEDS.length-1, si+1); drawCtl(); }
+  else if (e.key === "ArrowLeft") { si = Math.max(0, si-1); drawCtl(); }
+});
+{ const m = location.hash.match(/t=(\d+)/); if (m) T = +m[1]; }
+drawCtl(); render(T);
+</script>
+</body>
+</html>
